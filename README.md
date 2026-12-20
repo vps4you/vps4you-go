@@ -5,7 +5,7 @@ Official zero-dependency Go 1.24 SDK for the [VPS4You REST API v2](https://vps4y
 ## Installation
 
 ```bash
-go get github.com/vps4you/vps4you-go@v2.2.0
+go get github.com/vps4you/vps4you-go/v2@v2.2.0
 ```
 
 ## Quick Start
@@ -19,7 +19,7 @@ import (
 	"log"
 	"os"
 
-	vps4you "github.com/vps4you/vps4you-go"
+	vps4you "github.com/vps4you/vps4you-go/v2"
 )
 
 func main() {

@@ -20,8 +20,9 @@ import (
 )
 
 var (
-	tokenPatternRe    = regexp.MustCompile(`v4y_live_[0-9a-fA-F]{48}`)
-	webhookItemPathRe = regexp.MustCompile(`^/webhooks/[^/]+$`)
+	tokenPatternRe       = regexp.MustCompile(`v4y_live_[0-9a-fA-F]{48}`)
+	webhookItemPathRe    = regexp.MustCompile(`^/webhooks/[^/]+$`)
+	orgInvitationsPathRe = regexp.MustCompile(`^/(?:organizations|orgs)/[^/]+/invitations$`)
 )
 
 const (
@@ -201,6 +202,9 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 	}
 	c.baseURL = normURL
 	c.baseOrigin = origin
+	if hasControlChar(c.userAgent) {
+		return nil, &APIError{Code: "invalid_config", Message: "userAgent must not contain control characters."}
+	}
 
 	// Install safe redirect policy that blocks downgrades, embedded creds,
 	// cross-origin mutating redirects, and strips sensitive headers across origins.
@@ -218,6 +222,9 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 		}
 		if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && scheme == "http" {
 			return &APIError{Code: "unsafe_redirect", Message: "Refusing insecure HTTPS-to-HTTP redirect."}
+		}
+		if scheme == "http" && !c.allowInsecureHTTP && !isLocalhost(req.URL.Hostname()) {
+			return &APIError{Code: "unsafe_redirect", Message: "Refusing insecure redirect to non-localhost HTTP host."}
 		}
 		if req.URL.User != nil {
 			return &APIError{Code: "unsafe_redirect", Message: "Refusing redirect URL containing embedded credentials."}
@@ -347,6 +354,9 @@ func isNoRetryRoute(method, path string) bool {
 		norm = "/"
 	}
 	if method == http.MethodPost && (norm == "/tokens" || norm == "/webhooks") {
+		return true
+	}
+	if method == http.MethodPost && orgInvitationsPathRe.MatchString(norm) {
 		return true
 	}
 	if method == http.MethodPatch && webhookItemPathRe.MatchString(norm) {

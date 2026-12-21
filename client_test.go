@@ -369,3 +369,120 @@ func TestFloatingIPsAndVersion(t *testing.T) {
 		t.Fatalf("expected nil on 204 delete, got %v err=%v", clean, err)
 	}
 }
+
+func TestSnapshotsGoldenImagesAndNewV22Endpoints(t *testing.T) {
+	if _, err := NewClient(testToken, WithUserAgent("bad\r\nagent")); err == nil {
+		t.Fatal("expected control character rejection in User-Agent")
+	}
+
+	var invCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/invitations"):
+			invCalls.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"down","message":"down"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/vps/5/snapshots":
+			if r.URL.Query().Get("dry_run") == "true" {
+				_, _ = w.Write([]byte(`{"dry_run":true,"valid":true,"service_id":5}`))
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"data":{"id":99,"snapshot_name":"usr-1","status":"creating"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/vps/5/snapshots/99/restore":
+			_, _ = w.Write([]byte(`{"data":{"service_id":5,"snapshot_name":"usr-1","status":"rolled_back"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/golden-images":
+			_, _ = w.Write([]byte(`{"data":{"id":7,"status":"queued"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/golden-images/7/deploy":
+			_, _ = w.Write([]byte(`{"dry_run":true,"valid":true,"image_id":7}`))
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && (r.URL.Path == "/billing/auto-renewal" || r.URL.Path == "/billing/alerts" || r.URL.Path == "/organizations/1/invitations" || r.URL.Path == "/projects/3/resources"):
+			_, _ = w.Write([]byte(`{"data":[],"meta":{"page":1,"per_page":25,"total":0,"total_pages":0}}`))
+		case r.URL.Path == "/non-local-redir":
+			http.Redirect(w, r, "http://evil.example.com/x", http.StatusFound)
+		default:
+			_, _ = w.Write([]byte(`{"data":{"ok":true}}`))
+		}
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(testToken, WithBaseURL(srv.URL), WithMaxRetries(2), WithSleepFunc(func(context.Context, time.Duration) error { return nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	if err := c.Do(ctx, http.MethodGet, "/non-local-redir", nil, nil, nil, nil, true); err == nil {
+		t.Fatal("expected non-localhost http redirect rejection when allowInsecureHTTP=false")
+	}
+
+	snapDry, err := c.Snapshots.Create(ctx, 5, map[string]any{"label": "pre"}, &RequestOptions{DryRun: true})
+	if err != nil || snapDry["dry_run"] != true {
+		t.Fatalf("unexpected snapshot dry_run: %v %v", snapDry, err)
+	}
+	snap, err := c.Snapshots.Create(ctx, 5, map[string]any{"label": "pre"}, nil)
+	if err != nil || snap["data"] == nil {
+		t.Fatalf("unexpected snapshot create: %v %v", snap, err)
+	}
+	rest, err := c.Snapshots.Restore(ctx, 5, 99, nil)
+	if err != nil || rest["data"] == nil {
+		t.Fatalf("unexpected snapshot restore: %v %v", rest, err)
+	}
+	gi, err := c.GoldenImages.Create(ctx, map[string]any{"source_service_id": 5}, nil)
+	if err != nil || gi["data"] == nil {
+		t.Fatalf("unexpected golden image create: %v %v", gi, err)
+	}
+	dep, err := c.GoldenImages.Deploy(ctx, 7, map[string]any{"target_service_id": 5}, &RequestOptions{DryRun: true})
+	if err != nil || dep["dry_run"] != true {
+		t.Fatalf("unexpected golden image deploy: %v %v", dep, err)
+	}
+
+	if _, err := c.Organizations.UpdateMember(ctx, 1, 2, map[string]any{"role": "admin"}, nil); err != nil {
+		t.Fatalf("UpdateMember failed: %v", err)
+	}
+	pending := true
+	if _, err := c.Organizations.ListInvitations(ctx, 1, &pending, nil); err != nil {
+		t.Fatalf("ListInvitations failed: %v", err)
+	}
+	if _, err := c.Organizations.CreateInvitation(ctx, 1, map[string]any{"email": "a@example.com"}); err == nil {
+		t.Fatal("expected error from failing CreateInvitation")
+	}
+	if err := c.Do(ctx, http.MethodPost, "/orgs/1/invitations", nil, map[string]any{"email": "b@example.com"}, nil, &RequestOptions{IdempotencyKey: "inv-go-key-1234"}, true); err == nil {
+		t.Fatal("expected error from /orgs invitations")
+	}
+	if invCalls.Load() != 2 {
+		t.Fatalf("expected 2 total invitation POST attempts (no retry), got %d", invCalls.Load())
+	}
+	if err := c.Organizations.DeleteInvitation(ctx, 1, 9, nil); err != nil {
+		t.Fatalf("DeleteInvitation failed: %v", err)
+	}
+	if _, err := c.Billing.GetProtection(ctx); err != nil {
+		t.Fatalf("GetProtection failed: %v", err)
+	}
+	if _, err := c.Billing.UpdateProtection(ctx, map[string]any{"notify_email": true}, nil); err != nil {
+		t.Fatalf("UpdateProtection failed: %v", err)
+	}
+	if _, err := c.Billing.ListAutoRenewal(ctx, nil); err != nil {
+		t.Fatalf("ListAutoRenewal failed: %v", err)
+	}
+	if _, err := c.Billing.SetAutoRenewal(ctx, 42, map[string]any{"enabled": true}, nil); err != nil {
+		t.Fatalf("SetAutoRenewal failed: %v", err)
+	}
+	if _, err := c.Billing.DeleteAutoRenewal(ctx, 42, nil); err != nil {
+		t.Fatalf("DeleteAutoRenewal failed: %v", err)
+	}
+	if _, err := c.Billing.ListAlerts(ctx, nil); err != nil {
+		t.Fatalf("ListAlerts failed: %v", err)
+	}
+	if _, err := c.Projects.ListResources(ctx, 3, nil); err != nil {
+		t.Fatalf("ListResources failed: %v", err)
+	}
+	if _, err := c.Projects.AssignResource(ctx, 3, map[string]any{"service_id": 42}, nil); err != nil {
+		t.Fatalf("AssignResource failed: %v", err)
+	}
+	if err := c.Projects.RemoveResource(ctx, 3, 42, nil); err != nil {
+		t.Fatalf("RemoveResource failed: %v", err)
+	}
+}

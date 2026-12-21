@@ -102,6 +102,65 @@ func (s *BillingService) Transactions(ctx context.Context, currency string, serv
 	return &out, nil
 }
 
+func (s *BillingService) GetProtection(ctx context.Context) (*SingleResponse[map[string]any], error) {
+	var out SingleResponse[map[string]any]
+	if err := s.client.Do(ctx, http.MethodGet, "/billing/protection", nil, nil, &out, nil, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *BillingService) UpdateProtection(ctx context.Context, body map[string]any, opts *RequestOptions) (*SingleResponse[map[string]any], error) {
+	var out SingleResponse[map[string]any]
+	if err := s.client.Do(ctx, http.MethodPatch, "/billing/protection", nil, body, &out, opts, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *BillingService) ListAutoRenewal(ctx context.Context, opts *ListOptions) (*ListResponse[map[string]any], error) {
+	var out ListResponse[map[string]any]
+	if err := s.client.Do(ctx, http.MethodGet, "/billing/auto-renewal", paginationQuery(opts), nil, &out, nil, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *BillingService) SetAutoRenewal(ctx context.Context, serviceID any, body map[string]any, opts *RequestOptions) (*SingleResponse[map[string]any], error) {
+	seg, err := EncodeSegment(serviceID, "serviceID")
+	if err != nil {
+		return nil, err
+	}
+	if body == nil {
+		body = map[string]any{}
+	}
+	var out SingleResponse[map[string]any]
+	if err := s.client.Do(ctx, http.MethodPut, "/billing/auto-renewal/"+seg, nil, body, &out, opts, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *BillingService) DeleteAutoRenewal(ctx context.Context, serviceID any, opts *RequestOptions) (*SingleResponse[map[string]any], error) {
+	seg, err := EncodeSegment(serviceID, "serviceID")
+	if err != nil {
+		return nil, err
+	}
+	var out SingleResponse[map[string]any]
+	if err := s.client.Do(ctx, http.MethodDelete, "/billing/auto-renewal/"+seg, nil, nil, &out, opts, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *BillingService) ListAlerts(ctx context.Context, opts *ListOptions) (*ListResponse[map[string]any], error) {
+	var out ListResponse[map[string]any]
+	if err := s.client.Do(ctx, http.MethodGet, "/billing/alerts", paginationQuery(opts), nil, &out, nil, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 type ActionsService struct{ client *Client }
 
 func (s *ActionsService) List(ctx context.Context, status, resourceType string, opts *ListOptions) (*ListResponse[Action], error) {
@@ -806,13 +865,17 @@ func (s *OrganizationsService) ListMembers(ctx context.Context, id any, opts *Li
 	return &out, nil
 }
 
-func (s *OrganizationsService) AddMember(ctx context.Context, id any, body map[string]any, opts *RequestOptions) (*SingleResponse[map[string]any], error) {
+func (s *OrganizationsService) UpdateMember(ctx context.Context, id, memberID any, body map[string]any, opts *RequestOptions) (*SingleResponse[map[string]any], error) {
 	seg, err := EncodeSegment(id, "orgID")
 	if err != nil {
 		return nil, err
 	}
+	mSeg, err := EncodeSegment(memberID, "memberID")
+	if err != nil {
+		return nil, err
+	}
 	var out SingleResponse[map[string]any]
-	if err := s.client.Do(ctx, http.MethodPost, "/organizations/"+seg+"/members", nil, body, &out, opts, true); err != nil {
+	if err := s.client.Do(ctx, http.MethodPatch, "/organizations/"+seg+"/members/"+mSeg, nil, body, &out, opts, true); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -828,6 +891,46 @@ func (s *OrganizationsService) RemoveMember(ctx context.Context, id, memberID an
 		return err
 	}
 	return s.client.Do(ctx, http.MethodDelete, "/organizations/"+seg+"/members/"+mSeg, nil, nil, nil, opts, true)
+}
+
+func (s *OrganizationsService) ListInvitations(ctx context.Context, id any, pendingOnly *bool, opts *ListOptions) (*ListResponse[map[string]any], error) {
+	seg, err := EncodeSegment(id, "orgID")
+	if err != nil {
+		return nil, err
+	}
+	q := paginationQuery(opts)
+	if pendingOnly != nil {
+		q.Set("pending_only", strconv.FormatBool(*pendingOnly))
+	}
+	var out ListResponse[map[string]any]
+	if err := s.client.Do(ctx, http.MethodGet, "/organizations/"+seg+"/invitations", q, nil, &out, nil, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *OrganizationsService) CreateInvitation(ctx context.Context, id any, body map[string]any) (*SingleResponse[map[string]any], error) {
+	seg, err := EncodeSegment(id, "orgID")
+	if err != nil {
+		return nil, err
+	}
+	var out SingleResponse[map[string]any]
+	if err := s.client.Do(ctx, http.MethodPost, "/organizations/"+seg+"/invitations", nil, body, &out, nil, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *OrganizationsService) DeleteInvitation(ctx context.Context, id, inviteID any, opts *RequestOptions) error {
+	seg, err := EncodeSegment(id, "orgID")
+	if err != nil {
+		return err
+	}
+	iSeg, err := EncodeSegment(inviteID, "inviteID")
+	if err != nil {
+		return err
+	}
+	return s.client.Do(ctx, http.MethodDelete, "/organizations/"+seg+"/invitations/"+iSeg, nil, nil, nil, opts, true)
 }
 
 type ProjectsService struct{ client *Client }
@@ -884,6 +987,42 @@ func (s *ProjectsService) Delete(ctx context.Context, id any, opts *RequestOptio
 	return s.client.Do(ctx, http.MethodDelete, "/projects/"+seg, nil, nil, nil, opts, true)
 }
 
+func (s *ProjectsService) ListResources(ctx context.Context, id any, opts *ListOptions) (*ListResponse[map[string]any], error) {
+	seg, err := EncodeSegment(id, "projectID")
+	if err != nil {
+		return nil, err
+	}
+	var out ListResponse[map[string]any]
+	if err := s.client.Do(ctx, http.MethodGet, "/projects/"+seg+"/resources", paginationQuery(opts), nil, &out, nil, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *ProjectsService) AssignResource(ctx context.Context, id any, body map[string]any, opts *RequestOptions) (*SingleResponse[map[string]any], error) {
+	seg, err := EncodeSegment(id, "projectID")
+	if err != nil {
+		return nil, err
+	}
+	var out SingleResponse[map[string]any]
+	if err := s.client.Do(ctx, http.MethodPost, "/projects/"+seg+"/resources", nil, body, &out, opts, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *ProjectsService) RemoveResource(ctx context.Context, id, serviceID any, opts *RequestOptions) error {
+	seg, err := EncodeSegment(id, "projectID")
+	if err != nil {
+		return err
+	}
+	sSeg, err := EncodeSegment(serviceID, "serviceID")
+	if err != nil {
+		return err
+	}
+	return s.client.Do(ctx, http.MethodDelete, "/projects/"+seg+"/resources/"+sSeg, nil, nil, nil, opts, true)
+}
+
 type SnapshotsService struct{ client *Client }
 
 func (s *SnapshotsService) List(ctx context.Context, vpsID int, opts *ListOptions) (*ListResponse[Snapshot], error) {
@@ -926,19 +1065,19 @@ func (s *SnapshotsService) Get(ctx context.Context, vpsID, snapshotID any) (*Sin
 	return &out, nil
 }
 
-func (s *SnapshotsService) Create(ctx context.Context, vpsID any, body map[string]any, opts *RequestOptions) (*ActionResponse, error) {
+func (s *SnapshotsService) Create(ctx context.Context, vpsID any, body map[string]any, opts *RequestOptions) (map[string]any, error) {
 	seg, err := EncodeSegment(vpsID, "vpsID")
 	if err != nil {
 		return nil, err
 	}
-	var out ActionResponse
+	var out map[string]any
 	if err := s.client.Do(ctx, http.MethodPost, "/vps/"+seg+"/snapshots", nil, body, &out, opts, true); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return out, nil
 }
 
-func (s *SnapshotsService) Restore(ctx context.Context, vpsID, snapshotID any, opts *RequestOptions) (*ActionResponse, error) {
+func (s *SnapshotsService) Restore(ctx context.Context, vpsID, snapshotID any, opts *RequestOptions) (map[string]any, error) {
 	vSeg, err := EncodeSegment(vpsID, "vpsID")
 	if err != nil {
 		return nil, err
@@ -947,11 +1086,11 @@ func (s *SnapshotsService) Restore(ctx context.Context, vpsID, snapshotID any, o
 	if err != nil {
 		return nil, err
 	}
-	var out ActionResponse
+	var out map[string]any
 	if err := s.client.Do(ctx, http.MethodPost, "/vps/"+vSeg+"/snapshots/"+sSeg+"/restore", nil, nil, &out, opts, true); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return out, nil
 }
 
 func (s *SnapshotsService) Delete(ctx context.Context, vpsID, snapshotID any, opts *RequestOptions) error {
@@ -988,12 +1127,24 @@ func (s *GoldenImagesService) Get(ctx context.Context, id any) (*SingleResponse[
 	return &out, nil
 }
 
-func (s *GoldenImagesService) Create(ctx context.Context, body map[string]any, opts *RequestOptions) (*ActionResponse, error) {
-	var out ActionResponse
+func (s *GoldenImagesService) Create(ctx context.Context, body map[string]any, opts *RequestOptions) (map[string]any, error) {
+	var out map[string]any
 	if err := s.client.Do(ctx, http.MethodPost, "/golden-images", nil, body, &out, opts, true); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return out, nil
+}
+
+func (s *GoldenImagesService) Deploy(ctx context.Context, id any, body map[string]any, opts *RequestOptions) (map[string]any, error) {
+	seg, err := EncodeSegment(id, "imageID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := s.client.Do(ctx, http.MethodPost, "/golden-images/"+seg+"/deploy", nil, body, &out, opts, true); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *GoldenImagesService) Update(ctx context.Context, id any, body map[string]any, opts *RequestOptions) (*SingleResponse[GoldenImage], error) {
